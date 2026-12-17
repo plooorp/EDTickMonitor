@@ -1,16 +1,7 @@
 
 .git/
-.qtcreator/
 .vs/
 .vscode/
 
-# Compiled object files
-*.o
-*.pdb
-*.exe
-
-# Cmake build directory
-build/
-
-CMakeCache.txt
-CMakeUser*
+bin/
+obj/
