@@ -1,17 +1,23 @@
-using System.Globalization;
 using EDTickMonitor.EDSM;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EDTickMonitor;
 
 public class TickMonitorConfig
 {
     /// <summary>
+    /// Logger to be used by <see cref="TickMonitor"/>. Defaults to
+    /// <see cref="NullLogger"/> if never set explicitly.
+    /// </summary>
+    public ILogger<TickMonitor> Logger { get; set; } = NullLogger<TickMonitor>.Instance;
+    /// <summary>
     /// List of systems <see cref="TickMonitor"/> will use to fetch information
     /// from. These systems should preferably be systems with high player
     /// traffic volumes as these are more likely to be frequently updated by
     /// players passing through.
     /// </summary>
-    public List<string> ReferenceSystems { get; set; } =
+    public IList<string> ReferenceSystems { get; set; } =
     [
         // population hubs
         "Diaguandri",
@@ -33,6 +39,10 @@ public class TickMonitorConfig
         "Kamadhenu",
         "Lembava"
     ];
+    /// <summary>
+    /// Interval (in seconds) at which a new system system from
+    /// <see cref="ReferenceSystems"/> is queried.
+    /// </summary>
     public int CheckInterval { get; set; } = 60;
 }
 
@@ -74,6 +84,7 @@ public class TickMonitor : IDisposable
             return;
         foreach (Faction faction in system.Factions)
         {
+            m_config.Logger.LogDebug("Sys: {System} Fac: {Faction} Inf: {Influence:P}", system.Name, faction.Name, faction.Influence);
             if (!m_influenceHistory[m_nextSystem].ContainsKey(faction.Name))
             {
                 m_influenceHistory[m_nextSystem].Add(faction.Name, faction);
@@ -84,8 +95,8 @@ public class TickMonitor : IDisposable
                 && faction.LastUpdate > m_lastTick
                 && Math.Abs(faction.Influence - prevFaction.Influence) >= 0.001)
             {
-                Console.WriteLine($"Tick detected at {system.Name} {faction.Name} {prevFaction.Influence} at "
-                    + prevFaction.LastUpdate.ToString(CultureInfo.CurrentCulture) + " -> " + faction.Influence);
+                m_config.Logger.LogInformation("Tick detected in {system}:{faction}, inf changed from {previousInf:P} to {currentInf:P}"
+                    , system.Name, faction.Name, prevFaction.Influence, faction.Influence);
                 m_influenceHistory[m_nextSystem][faction.Name] = faction;
                 m_lastTick = DateTimeOffset.Now;
                 TickDetected?.Invoke(this, EventArgs.Empty);
