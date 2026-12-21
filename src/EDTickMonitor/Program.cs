@@ -16,21 +16,35 @@ internal class Program
                 retainedFileCountLimit: 5)
             .CreateLogger();
         using ILoggerFactory factory = LoggerFactory.Create(builder =>
-            builder.AddSerilog(logger, dispose: true)
+            builder.AddSerilog(logger)
         );
 
-        logger.Information("Elite Dangerous BGS Tick Monitor");
+        try
+        {
+            logger.Information("Elite Dangerous BGS Tick Monitor");
 
-        using CancellationTokenSource cts = new();
-        Console.CancelKeyPress += (sender, e) =>
+            using CancellationTokenSource cts = new();
+            Console.CancelKeyPress += (sender, e) =>
+            {
+                e.Cancel = true;
+                cts.Cancel();
+            };
+            using TickMonitor tickMonitor = new(new TickMonitorConfig()
+            {
+                Logger = factory.CreateLogger<TickMonitor>()
+            });
+            await tickMonitor.StartAsync(cts.Token);
+        }
+    #if !DEBUG
+        catch (Exception e)
         {
-            e.Cancel = true;
-            cts.Cancel();
-        };
-        using TickMonitor tickMonitor = new(new TickMonitorConfig()
+            Log.Fatal(e, "Application terminated unexpectedly");
+            Environment.ExitCode = 1;
+        }
+    #endif
+        finally
         {
-            Logger = factory.CreateLogger<TickMonitor>()
-        });
-        await tickMonitor.StartAsync(cts.Token);
+            Log.CloseAndFlush();
+        }
     }
 }
