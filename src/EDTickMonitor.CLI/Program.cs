@@ -1,7 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Serilog;
 
-namespace EDTickMonitor;
+namespace EDTickMonitor.CLI;
 
 internal class Program
 {

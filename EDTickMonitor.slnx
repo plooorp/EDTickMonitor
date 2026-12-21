@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/EDTickMonitor/EDTickMonitor.csproj" />
+    <Project Path="src/EDTickMonitor.CLI/EDTickMonitor.CLI.csproj" />
   </Folder>
 </Solution>
