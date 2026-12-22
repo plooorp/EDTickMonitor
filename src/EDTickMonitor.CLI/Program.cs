@@ -15,12 +15,13 @@ internal class Program
                 rollingInterval: RollingInterval.Year,
                 retainedFileCountLimit: 5)
             .CreateLogger();
-        using ILoggerFactory factory = LoggerFactory.Create(builder =>
-            builder.AddSerilog(logger)
-        );
 
         try
         {
+            using ILoggerFactory factory = LoggerFactory.Create(builder =>
+                builder.AddSerilog(logger)
+            );
+
             logger.Information("Elite Dangerous BGS Tick Monitor");
 
             using CancellationTokenSource cts = new();
@@ -38,13 +39,13 @@ internal class Program
     #if !DEBUG
         catch (Exception e)
         {
-            Log.Fatal(e, "Application terminated unexpectedly");
+            logger.Fatal(e, "Application terminated unexpectedly");
             Environment.ExitCode = 1;
         }
     #endif
         finally
         {
-            Log.CloseAndFlush();
+            logger.Dispose();
         }
     }
 }
