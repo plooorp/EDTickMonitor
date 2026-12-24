@@ -1,4 +1,7 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using EDTickMonitor.EDSM;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Serilog;
 
 namespace EDTickMonitor.CLI;
@@ -18,23 +21,18 @@ internal class Program
 
         try
         {
-            using ILoggerFactory factory = LoggerFactory.Create(builder =>
-                builder.AddSerilog(logger)
-            );
-
-            logger.Information("Elite Dangerous BGS Tick Monitor");
-
-            using CancellationTokenSource cts = new();
-            Console.CancelKeyPress += (sender, e) =>
+            HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
+            builder.Services.AddSerilog(logger);
+            builder.Services.AddOptions<EDSMApiOptions>();
+            builder.Services.AddHttpClient<EDSMApi>((sp, client) =>
             {
-                e.Cancel = true;
-                cts.Cancel();
-            };
-            using TickMonitor tickMonitor = new(new TickMonitorConfig()
-            {
-                Logger = factory.CreateLogger<TickMonitor>()
+                EDSMApiOptions options = sp.GetRequiredService<IOptions<EDSMApiOptions>>().Value;
+                client.BaseAddress = options.BaseAddress;
             });
-            await tickMonitor.StartAsync(cts.Token);
+            builder.Services.AddHostedService<TickMonitor>();
+
+            using IHost host = builder.Build();
+            await host.RunAsync();
         }
     #if !DEBUG
         catch (Exception e)

@@ -3,17 +3,18 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace EDTickMonitor.EDSM;
 
-public class EDSMApi : IDisposable
+public class EDSMApiOptions
 {
-    public const string BASE_URI = "https://www.edsm.net/";
+    public Uri BaseAddress { get; set; } = new("https://www.edsm.net/");
+}
+
+public class EDSMApi
+{
     private readonly HttpClient m_httpClient;
 
-    public EDSMApi()
+    public EDSMApi(HttpClient httpClient)
     {
-        m_httpClient = new HttpClient()
-        {
-            BaseAddress = new Uri(BASE_URI)
-        };
+        m_httpClient = httpClient;
     }
 
     public async Task<SystemFactions?> SystemV1Factions(string systemName)
@@ -31,10 +32,5 @@ public class EDSMApi : IDisposable
             return JsonSerializer.Deserialize<SystemFactions>(json);
         }
         return null;
-    }
-
-    public void Dispose()
-    {
-        m_httpClient.Dispose();
     }
 }
