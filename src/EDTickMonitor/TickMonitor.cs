@@ -1,11 +1,12 @@
 using EDTickMonitor.EDSM;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace EDTickMonitor;
 
-public class TickMonitorConfig
+public class TickMonitorOptions
 {
     /// <summary>
     /// List of systems <see cref="TickMonitor"/> will use to fetch information
@@ -45,13 +46,13 @@ public class TickMonitorConfig
 public class TickMonitor : BackgroundService
 {
     private readonly ILogger<TickMonitor> m_logger;
-    private readonly TickMonitorConfig m_config;
+    private readonly TickMonitorOptions m_config;
     private readonly EDSMApi m_edsm;
     private DateTimeOffset m_lastTick = DateTimeOffset.MinValue;
     private readonly Dictionary<string, Faction>[] m_influenceHistory;
     private int m_nextSystem = 0;
 
-    public TickMonitor(ILogger<TickMonitor> logger, IOptions<TickMonitorConfig> config, EDSMApi edsm)
+    public TickMonitor(ILogger<TickMonitor> logger, IOptions<TickMonitorOptions> config, EDSMApi edsm)
     {
         m_logger = logger;
         m_config = config.Value;
@@ -104,5 +105,20 @@ public class TickMonitor : BackgroundService
         }
         catch (OperationCanceledException)
         {}
+    }
+}
+
+public static class TickMonitorServiceCollectionExtensions
+{
+    public static IServiceCollection AddTickMonitor(
+        this IServiceCollection services,
+        Action<TickMonitorOptions>? options = null)
+    {
+        OptionsBuilder<TickMonitorOptions> optionsBuilder = services.AddOptions<TickMonitorOptions>();
+        if (options is not null)
+            optionsBuilder.Configure(options);
+        services.AddEDSMApi();
+        services.AddHostedService<TickMonitor>();
+        return services;
     }
 }

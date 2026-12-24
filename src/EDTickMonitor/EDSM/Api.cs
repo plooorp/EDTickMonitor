@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace EDTickMonitor.EDSM;
 
@@ -32,5 +34,23 @@ public class EDSMApi
             return JsonSerializer.Deserialize<SystemFactions>(json);
         }
         return null;
+    }
+}
+
+public static class EDSMApiServiceCollectionExtensions
+{
+    public static IServiceCollection AddEDSMApi(
+        this IServiceCollection services,
+        Action<EDSMApiOptions>? options = null)
+    {
+        OptionsBuilder<EDSMApiOptions> optionsBuilder = services.AddOptions<EDSMApiOptions>();
+        if (options is not null)
+            optionsBuilder.Configure(options);
+        services.AddHttpClient<EDSMApi>((sp, client) =>
+        {
+            EDSMApiOptions options = sp.GetRequiredService<IOptions<EDSMApiOptions>>().Value;
+            client.BaseAddress = options.BaseAddress;
+        });
+        return services;
     }
 }
