@@ -1,5 +1,4 @@
-﻿using EDTickMonitor.EDSM;
-using Microsoft.Extensions.Hosting;
+﻿using Microsoft.Extensions.Hosting;
 using Serilog;
 
 namespace EDTickMonitor.CLI;
@@ -9,7 +8,7 @@ internal class Program
     public static async Task Main(string[] args)
     {
         Serilog.Core.Logger logger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
+            .MinimumLevel.Information()
             .WriteTo.Console()
             .WriteTo.File(
                 path: "log/log-.log",

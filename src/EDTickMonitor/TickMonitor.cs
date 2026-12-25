@@ -1,4 +1,5 @@
 using EDTickMonitor.EDSM;
+using EDTIckMonitor;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -46,27 +47,31 @@ public class TickMonitorOptions
 public class TickMonitor : BackgroundService
 {
     private readonly ILogger<TickMonitor> m_logger;
-    private readonly TickMonitorOptions m_config;
+    private readonly TickMonitorOptions m_options;
     private readonly EDSMApi m_edsm;
     private DateTimeOffset m_lastTick = DateTimeOffset.MinValue;
     private readonly Dictionary<string, Faction>[] m_influenceHistory;
     private int m_nextSystem = 0;
 
-    public TickMonitor(ILogger<TickMonitor> logger, IOptions<TickMonitorOptions> config, EDSMApi edsm)
+    public TickMonitor(ILogger<TickMonitor> logger, IOptions<TickMonitorOptions> options, EDSMApi edsm)
     {
         m_logger = logger;
-        m_config = config.Value;
+        m_options = options.Value;
         m_edsm = edsm;
-        m_influenceHistory = new Dictionary<string, Faction>[m_config.ReferenceSystems.Count];
+        m_influenceHistory = new Dictionary<string, Faction>[m_options.ReferenceSystems.Count];
         for (int i = 0; i < m_influenceHistory.Length; ++i)
             m_influenceHistory[i] = new Dictionary<string, Faction>();
     }
 
-    private async Task CheckNextSystem()
+    public async Task<TickConfirmationEvent?> Step()
+        => await CheckNextSystem();
+
+    private async Task<TickConfirmationEvent?> CheckNextSystem()
     {
-        SystemFactions? system = await m_edsm.SystemV1Factions(m_config.ReferenceSystems[m_nextSystem]);
+        SystemFactions? system = await m_edsm.SystemV1Factions(m_options.ReferenceSystems[m_nextSystem]);
         if (system is null)
-            return;
+            return null;
+        TickConfirmationEvent? confirmation = null;
         foreach (Faction faction in system.Factions)
         {
             m_logger.LogDebug("Sys: {System} Fac: {Faction} Inf: {Influence:P}", system.Name, faction.Name, faction.Influence);
@@ -78,28 +83,34 @@ public class TickMonitor : BackgroundService
             Faction prevFaction = m_influenceHistory[m_nextSystem][faction.Name];
             if (prevFaction.LastUpdate > m_lastTick
                 && faction.LastUpdate > m_lastTick
-                && Math.Abs(faction.Influence - prevFaction.Influence) >= 0.001)
+                && Math.Abs(faction.Influence - prevFaction.Influence) >= 0.01)
             {
                 m_logger.LogInformation("Tick detected in {system}:{faction}, inf changed from {previousInf:P} to {currentInf:P}"
                     , system.Name, faction.Name, prevFaction.Influence, faction.Influence);
                 m_influenceHistory[m_nextSystem][faction.Name] = faction;
                 m_lastTick = DateTimeOffset.Now;
-                TickDetected?.Invoke(this, EventArgs.Empty);
+                confirmation = new TickConfirmationEvent(
+                    systemName: system.Name,
+                    factionName: faction.Name,
+                    minTime: prevFaction.LastUpdate,
+                    maxTime: faction.LastUpdate);
+                TickDetected?.Invoke(this, confirmation);
             }
         }
-        m_nextSystem = (m_nextSystem + 1) % m_config.ReferenceSystems.Count;
+        m_nextSystem = (m_nextSystem + 1) % m_options.ReferenceSystems.Count;
+        return confirmation;
     }
 
-    public EventHandler<EventArgs>? TickDetected;
+    public EventHandler<TickConfirmationEvent>? TickDetected;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using PeriodicTimer timer = new(TimeSpan.FromSeconds(m_config.CheckInterval));
+        using PeriodicTimer timer = new(TimeSpan.FromSeconds(m_options.CheckInterval));
         try
         {
             do
             {
-                await CheckNextSystem();
+                await Step();
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
         }
