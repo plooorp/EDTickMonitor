@@ -1,5 +1,6 @@
 using EDTickMonitor.EDSM;
 using EDTIckMonitor;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -46,25 +47,41 @@ public class TickMonitorOptions
 
 public class TickMonitor : BackgroundService
 {
+    public const double INFLUENCE_DIFFERENCE_THRESHOLD = 0.01;
     private readonly ILogger<TickMonitor> m_logger;
     private readonly TickMonitorOptions m_options;
-    private readonly EDSMApi m_edsm;
-    private DateTimeOffset m_lastTick = DateTimeOffset.MinValue;
+    private readonly TickDatabase m_db;
+    private DateTimeOffset m_lastTick;
     private readonly Dictionary<string, Faction>[] m_influenceHistory;
     private int m_nextSystem = 0;
 
-    public TickMonitor(ILogger<TickMonitor> logger, IOptions<TickMonitorOptions> options, EDSMApi edsm)
+    public TickMonitor(ILogger<TickMonitor> logger, IOptions<TickMonitorOptions> options, EDSMApi edsm, TickDatabase db)
     {
         m_logger = logger;
         m_options = options.Value;
         m_edsm = edsm;
+        m_db = db;
+
         m_influenceHistory = new Dictionary<string, Faction>[m_options.ReferenceSystems.Count];
         for (int i = 0; i < m_influenceHistory.Length; ++i)
             m_influenceHistory[i] = new Dictionary<string, Faction>();
+
+        using SqliteCommand command = m_db.Connection.CreateCommand();
+        command.CommandText = "SELECT max(max_time) FROM confirmation;";
+        using SqliteDataReader reader = command.ExecuteReader();
+        if (reader.Read())
+        {
+            if (reader.IsDBNull(0))
+                m_lastTick = DateTimeOffset.MinValue;
+            else
+                m_lastTick = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(0));
+        }
     }
 
     public async Task<TickConfirmationEvent?> Step()
-        => await CheckNextSystem();
+    {
+        return await CheckNextSystem();
+    }
 
     private async Task<TickConfirmationEvent?> CheckNextSystem()
     {
@@ -74,27 +91,65 @@ public class TickMonitor : BackgroundService
         TickConfirmationEvent? confirmation = null;
         foreach (Faction faction in system.Factions)
         {
-            m_logger.LogDebug("Sys: {System} Fac: {Faction} Inf: {Influence:P}", system.Name, faction.Name, faction.Influence);
+            m_logger.LogDebug("Sys: {System} Fac: {Faction} Inf: {Influence:P4}", system.Name, faction.Name, faction.Influence);
             if (!m_influenceHistory[m_nextSystem].ContainsKey(faction.Name))
             {
                 m_influenceHistory[m_nextSystem].Add(faction.Name, faction);
                 continue;
             }
             Faction prevFaction = m_influenceHistory[m_nextSystem][faction.Name];
-            if (prevFaction.LastUpdate > m_lastTick
-                && faction.LastUpdate > m_lastTick
-                && Math.Abs(faction.Influence - prevFaction.Influence) >= 0.01)
+            if (faction.LastUpdate > prevFaction.LastUpdate)
             {
-                m_logger.LogInformation("Tick detected in {system}:{faction}, inf changed from {previousInf:P} to {currentInf:P}"
-                    , system.Name, faction.Name, prevFaction.Influence, faction.Influence);
+                if (Math.Abs(faction.Influence - prevFaction.Influence) > INFLUENCE_DIFFERENCE_THRESHOLD
+                    && (faction.LastUpdate - prevFaction.LastUpdate) < TimeSpan.FromDays(1))
+                {
+                    confirmation = new TickConfirmationEvent(
+                        systemName: system.Name,
+                        factionName: faction.Name,
+                        minTime: prevFaction.LastUpdate,
+                        maxTime: faction.LastUpdate);
+
+                    if (prevFaction.LastUpdate > m_lastTick
+                        && faction.LastUpdate > m_lastTick)
+                    {
+                        m_logger.LogInformation(
+                            "New tick detected in {system}:{faction}, inf " +
+                            "changed from {previousInf:P} to {currentInf:P}",
+                            system.Name, faction.Name, prevFaction.Influence, faction.Influence);
+
+                        m_lastTick = faction.LastUpdate;
+                        long tickId = m_db.InsertTick();
+                        m_db.InsertConfirmation(tickId, confirmation);
+                        TickDetected?.Invoke(this, confirmation);
+                        TickConfirmationDetected?.Invoke(this, confirmation);
+                    }
+                    else
+                    {
+                        m_logger.LogInformation(
+                            "New tick confirmation detected in {system}:{faction}, inf " +
+                            "changed from {previousInf:P} to {currentInf:P}",
+                            system.Name, faction.Name, prevFaction.Influence, faction.Influence);
+
+                        using SqliteCommand command = m_db.Connection.CreateCommand();
+                        command.CommandText = @"
+                            SELECT tick_id
+                            FROM confirmation
+                            GROUP BY tick_id
+                            HAVING
+                                    ($min_time >= max(min_time) AND $min_time < min(max_time))
+                                OR  ($max_time <= min(max_time) AND $max_time > max(min_time));";
+                        command.Parameters.AddWithValue("$min_time", confirmation.MinTime.ToUnixTimeSeconds());
+                        command.Parameters.AddWithValue("$max_time", confirmation.MaxTime.ToUnixTimeSeconds());
+                        using SqliteDataReader reader = command.ExecuteReader();
+                        while (reader.Read())
+                        {
+                            long tickId = reader.GetInt64(0);
+                            m_db.InsertConfirmation(tickId, confirmation);
+                        }
+                        TickConfirmationDetected?.Invoke(this, confirmation);
+                    }
+                }
                 m_influenceHistory[m_nextSystem][faction.Name] = faction;
-                m_lastTick = DateTimeOffset.Now;
-                confirmation = new TickConfirmationEvent(
-                    systemName: system.Name,
-                    factionName: faction.Name,
-                    minTime: prevFaction.LastUpdate,
-                    maxTime: faction.LastUpdate);
-                TickDetected?.Invoke(this, confirmation);
             }
         }
         m_nextSystem = (m_nextSystem + 1) % m_options.ReferenceSystems.Count;
@@ -102,6 +157,7 @@ public class TickMonitor : BackgroundService
     }
 
     public EventHandler<TickConfirmationEvent>? TickDetected;
+    public EventHandler<TickConfirmationEvent>? TickConfirmationDetected;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -129,6 +185,7 @@ public static class TickMonitorServiceCollectionExtensions
         if (options is not null)
             optionsBuilder.Configure(options);
         services.AddEDSMApi();
+        services.AddTickDatabase();
         services.AddHostedService<TickMonitor>();
         return services;
     }
