@@ -50,6 +50,7 @@ public class TickMonitor : BackgroundService
     public const double INFLUENCE_DIFFERENCE_THRESHOLD = 0.01;
     private readonly ILogger<TickMonitor> m_logger;
     private readonly TickMonitorOptions m_options;
+    private readonly EDSMApi m_edsm;
     private readonly TickDatabase m_db;
     private DateTimeOffset m_lastTick;
     private readonly Dictionary<string, Faction>[] m_influenceHistory;
@@ -88,7 +89,7 @@ public class TickMonitor : BackgroundService
         SystemFactions? system = await m_edsm.SystemV1Factions(m_options.ReferenceSystems[m_nextSystem]);
         if (system is null)
             return null;
-        TickConfirmationEvent? confirmation = null;
+        TickConfirmationEvent? confirmationEvent = null;
         foreach (Faction faction in system.Factions)
         {
             m_logger.LogDebug("Sys: {System} Fac: {Faction} Inf: {Influence:P4}", system.Name, faction.Name, faction.Influence);
@@ -103,7 +104,7 @@ public class TickMonitor : BackgroundService
                 if (Math.Abs(faction.Influence - prevFaction.Influence) > INFLUENCE_DIFFERENCE_THRESHOLD
                     && (faction.LastUpdate - prevFaction.LastUpdate) < TimeSpan.FromDays(1))
                 {
-                    confirmation = new TickConfirmationEvent(
+                    confirmationEvent = new TickConfirmationEvent(
                         systemName: system.Name,
                         factionName: faction.Name,
                         minTime: prevFaction.LastUpdate,
@@ -119,9 +120,15 @@ public class TickMonitor : BackgroundService
 
                         m_lastTick = faction.LastUpdate;
                         long tickId = m_db.InsertTick();
-                        m_db.InsertConfirmation(tickId, confirmation);
-                        TickDetected?.Invoke(this, confirmation);
-                        TickConfirmationDetected?.Invoke(this, confirmation);
+                        m_db.InsertConfirmation(new TickConfirmation(
+                            tickId: tickId,
+                            systemName: system.Name,
+                            factionName: faction.Name,
+                            minTime: prevFaction.LastUpdate,
+                            maxTime: faction.LastUpdate
+                        ));
+                        TickDetected?.Invoke(this, confirmationEvent);
+                        TickConfirmationDetected?.Invoke(this, confirmationEvent);
                     }
                     else
                     {
@@ -138,22 +145,28 @@ public class TickMonitor : BackgroundService
                             HAVING
                                     ($min_time >= max(min_time) AND $min_time < min(max_time))
                                 OR  ($max_time <= min(max_time) AND $max_time > max(min_time));";
-                        command.Parameters.AddWithValue("$min_time", confirmation.MinTime.ToUnixTimeSeconds());
-                        command.Parameters.AddWithValue("$max_time", confirmation.MaxTime.ToUnixTimeSeconds());
+                        command.Parameters.AddWithValue("$min_time", confirmationEvent.MinTime.ToUnixTimeSeconds());
+                        command.Parameters.AddWithValue("$max_time", confirmationEvent.MaxTime.ToUnixTimeSeconds());
                         using SqliteDataReader reader = command.ExecuteReader();
                         while (reader.Read())
                         {
                             long tickId = reader.GetInt64(0);
-                            m_db.InsertConfirmation(tickId, confirmation);
+                            m_db.InsertConfirmation(new TickConfirmation(
+                                tickId: tickId,
+                                systemName: system.Name,
+                                factionName: faction.Name,
+                                minTime: prevFaction.LastUpdate,
+                                maxTime: faction.LastUpdate
+                            ));
                         }
-                        TickConfirmationDetected?.Invoke(this, confirmation);
+                        TickConfirmationDetected?.Invoke(this, confirmationEvent);
                     }
                 }
                 m_influenceHistory[m_nextSystem][faction.Name] = faction;
             }
         }
         m_nextSystem = (m_nextSystem + 1) % m_options.ReferenceSystems.Count;
-        return confirmation;
+        return confirmationEvent;
     }
 
     public EventHandler<TickConfirmationEvent>? TickDetected;

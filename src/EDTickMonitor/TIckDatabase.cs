@@ -52,14 +52,14 @@ public class TickDatabase : IDisposable
         return LastInsertId(table: "tick");
     }
 
-    public long InsertConfirmation(long tickId, TickConfirmationEvent confirmation)
+    public long InsertConfirmation(TickConfirmation confirmation)
     {
         using (SqliteCommand command = m_connection.CreateCommand())
         {
             command.CommandText = @"
                 INSERT INTO confirmation(tick_id, system_name, faction_name, min_time, max_time)
                 VALUES($tick_id, $system_name, $faction_name, $min_time, $max_time)";
-            command.Parameters.AddWithValue("$tick_id", tickId);
+            command.Parameters.AddWithValue("$tick_id", confirmation.TickId);
             command.Parameters.AddWithValue("$system_name", confirmation.SystemName);
             command.Parameters.AddWithValue("$faction_name", confirmation.FactionName);
             command.Parameters.AddWithValue("$min_time", confirmation.MinTime.ToUnixTimeSeconds());
